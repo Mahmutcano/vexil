@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vexil</title>
+<style>
+  :root { color-scheme: dark; --bg:#0b0e14; --panel:#121722; --line:#1f2633; --fg:#e6e9ef; --muted:#8a93a6;
+          --ok:#3fb950; --warn:#d29922; --bad:#f85149; --maze:#a371f7; --accent:#58a6ff; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; }
+  header { display:flex; align-items:center; gap:1rem; padding:1rem 1.5rem; border-bottom:1px solid var(--line); }
+  header h1 { font-size:1.05rem; margin:0; letter-spacing:.02em; }
+  header .meta { color:var(--muted); font-size:.85rem; margin-left:auto; }
+  main { padding:1.25rem 1.5rem; max-width:1280px; margin:0 auto; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(160px,1fr)); gap:.75rem; }
+  .tile { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:.85rem 1rem; }
+  .tile .label { color:var(--muted); font-size:.78rem; text-transform:uppercase; letter-spacing:.05em; }
+  .tile .value { font-size:1.6rem; font-variant-numeric:tabular-nums; margin-top:.2rem; }
+  .cols { display:grid; grid-template-columns:2fr 1fr; gap:.75rem; margin-top:.75rem; }
+  @media (max-width:900px) { .cols { grid-template-columns:1fr; } }
+  section.panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:1rem; min-width:0; }
+  section.panel h2 { font-size:.9rem; margin:0 0 .75rem; color:var(--muted); font-weight:600; }
+  table { width:100%; border-collapse:collapse; font-size:.82rem; }
+  th, td { text-align:left; padding:.4rem .5rem; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:500; }
+  td.path, td.ua { max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .pill { display:inline-block; padding:.05rem .45rem; border-radius:99px; font-size:.75rem; font-weight:600; }
+  .allow { background:rgba(63,185,80,.15); color:var(--ok); }
+  .challenge { background:rgba(210,153,34,.15); color:var(--warn); }
+  .deny { background:rgba(248,81,73,.15); color:var(--bad); }
+  .labyrinth { background:rgba(163,113,247,.15); color:var(--maze); }
+  .reasons { color:var(--muted); font-size:.75rem; }
+  .bar { height:6px; background:var(--line); border-radius:3px; overflow:hidden; margin-top:.25rem; }
+  .bar div { height:100%; background:var(--accent); }
+  form { display:flex; gap:.5rem; flex-wrap:wrap; }
+  input, select, button { background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:.4rem .6rem; font:inherit; }
+  button { cursor:pointer; background:var(--accent); color:#06101f; border:0; font-weight:600; }
+  #login { max-width:360px; margin:15vh auto; }
+  .muted { color:var(--muted); }
+  label.toggle { color:var(--muted); font-size:.8rem; display:flex; gap:.35rem; align-items:center; }
+</style>
+</head>
+<body>
+<div id="login" class="panel" style="display:none">
+  <section class="panel">
+    <h2>Vexil admin</h2>
+    <form id="loginForm"><input id="token" type="password" placeholder="admin_token" autocomplete="current-password" required style="flex:1"><button>Open</button></form>
+    <p class="muted" id="loginErr"></p>
+  </section>
+</div>
+<div id="app" style="display:none">
+<header>
+  <h1>Vexil</h1>
+  <span class="pill allow" id="mode">—</span>
+  <span class="meta" id="meta"></span>
+</header>
+<main>
+  <div class="grid" id="tiles"></div>
+  <div class="cols">
+    <section class="panel">
+      <h2 style="display:flex;justify-content:space-between">Recent decisions
+        <label class="toggle"><input type="checkbox" id="flagged" checked> flagged only</label></h2>
+      <div style="overflow:auto"><table>
+        <thead><tr><th>Time</th><th>IP</th><th>Action</th><th>Score</th><th>Path</th><th>Why</th></tr></thead>
+        <tbody id="events"></tbody>
+      </table></div>
+    </section>
+    <div style="display:grid;gap:.75rem;align-content:start">
+      <section class="panel"><h2>Bots seen</h2><div id="bots" class="muted">none yet</div></section>
+      <section class="panel"><h2>Override an IP</h2>
+        <form id="ovr">
+          <input name="ip" placeholder="203.0.113.7" required style="flex:1;min-width:140px">
+          <select name="action"><option>allow</option><option>deny</option><option>challenge</option><option>labyrinth</option><option>clear</option></select>
+          <input name="ttl" type="number" min="0" value="3600" title="TTL seconds (0 = forever)" style="width:90px">
+          <button>Apply</button>
+        </form>
+        <p class="muted" id="ovrMsg"></p>
+      </section>
+    </div>
+  </div>
+</main>
+</div>
+<script>
+(function () {
+  "use strict";
+  var token = sessionStorage.getItem("vexil_token") || "";
+  function $(id) { return document.getElementById(id); }
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function api(path, opts) {
+    opts = opts || {}; opts.headers = Object.assign({ Authorization: "Bearer " + token }, opts.headers || {});
+    return fetch(path, opts).then(function (r) { if (r.status === 401) throw new Error("unauthorized"); return r.json(); });
+  }
+  function showLogin(msg) { $("app").style.display = "none"; $("login").style.display = "block"; $("loginErr").textContent = msg || ""; }
+  $("loginForm").addEventListener("submit", function (e) {
+    e.preventDefault(); token = $("token").value.trim(); sessionStorage.setItem("vexil_token", token); start();
+  });
+  var TILES = [["requests","Requests"],["allowed","Allowed"],["challenged","Challenged"],["challenges_solved","Solved"],
+    ["denied","Denied"],["labyrinth","Labyrinth"],["verified_bots","Verified bots"],["spoofed","Spoofed"],
+    ["traps","Honeypot hits"],["shared_cookies_revoked","Shared cookies"],["avg_decision_micros","Avg decision (us)"],["upstream_errors","Upstream errors"]];
+  function fmtUptime(s) { var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h + "h " + m + "m"; }
+  function render(stats) {
+    var t = $("tiles"); t.textContent = "";
+    TILES.forEach(function (k) {
+      var d = el("div", "tile"); d.appendChild(el("div", "label", k[1])); d.appendChild(el("div", "value", String(stats[k[0]] || 0))); t.appendChild(d);
+    });
+    $("mode").textContent = stats.runtime.mode;
+    $("meta").textContent = "uptime " + fmtUptime(stats.uptime_secs) + " · " + stats.runtime.tracked_clients + " clients · " +
+      stats.runtime.tarpits_open + " tarpits open · " + stats.runtime.bot_keys + " bot keys";
+    var b = $("bots"); b.textContent = "";
+    if (!stats.bots.length) { b.textContent = "none yet"; }
+    var max = stats.bots.reduce(function (m, x) { return Math.max(m, x.count); }, 1);
+    stats.bots.forEach(function (x) {
+      var row = el("div"); row.style.marginBottom = ".5rem";
+      var top = el("div"); top.style.display = "flex"; top.style.justifyContent = "space-between";
+      top.appendChild(el("span", null, x.name)); top.appendChild(el("span", "muted", String(x.count)));
+      var bar = el("div", "bar"), fill = el("div"); fill.style.width = (100 * x.count / max) + "%"; bar.appendChild(fill);
+      row.appendChild(top); row.appendChild(bar); b.appendChild(row);
+    });
+  }
+  function renderEvents(evs) {
+    var tb = $("events"); tb.textContent = "";
+    evs.forEach(function (e) {
+      var tr = el("tr");
+      tr.appendChild(el("td", "muted", new Date(e.ts * 1000).toLocaleTimeString()));
+      tr.appendChild(el("td", null, e.ip));
+      var a = el("td"); a.appendChild(el("span", "pill " + e.action, e.enforced ? e.action : e.action + " (observe)")); tr.appendChild(a);
+      tr.appendChild(el("td", null, String(e.score)));
+      var p = el("td", "path", e.method + " " + e.path); p.title = e.user_agent; tr.appendChild(p);
+      var why = el("td", "reasons", (e.bot ? e.bot + " · " : "") + e.reasons.join(" · ")); tr.appendChild(why);
+      tb.appendChild(tr);
+    });
+  }
+  function tick() {
+    api("/api/stats").then(render).then(function () {
+      return api("/api/events?limit=100&flagged=" + ($("flagged").checked ? "1" : "0"));
+    }).then(renderEvents).catch(function (e) { showLogin(e.message); });
+  }
+  $("ovr").addEventListener("submit", function (e) {
+    e.preventDefault(); var f = e.target;
+    api("/api/rules/override", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ip: f.ip.value.trim(), action: f.action.value, ttl_secs: Number(f.ttl.value) || 0 }) })
+      .then(function (r) { $("ovrMsg").textContent = r.ok ? "Applied." : (r.error || "Error"); tick(); })
+      .catch(function (err) { $("ovrMsg").textContent = err.message; });
+  });
+  $("flagged").addEventListener("change", tick);
+  var timer = null;
+  function start() { $("login").style.display = "none"; $("app").style.display = "block"; tick(); if (!timer) timer = setInterval(tick, 3000); }
+  if (token) start(); else showLogin();
+})();
+</script>
+</body>
+</html>

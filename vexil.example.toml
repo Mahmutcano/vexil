@@ -1,0 +1,46 @@
+# Vexil configuration — https://github.com/Mahmutcano/vexil
+
+[server]
+listen_addr = "0.0.0.0:8080"
+upstream_url = "http://127.0.0.1:3000"
+admin_addr = "127.0.0.1:9877"
+admin_token = "change-me-to-a-long-random-token"
+secret = "change-me-run-vexil-init-to-generate-a-real-secret"
+# Load balancers / CDNs in front of Vexil whose X-Forwarded-For is trusted:
+trusted_proxies = []
+public_https = true
+
+[protection]
+mode = "balanced"            # observe | balanced | strict
+pow_difficulty = 16          # leading zero bits for low-risk visitors
+pow_max_difficulty = 22      # cap for high-risk visitors
+challenge_all = false        # true = challenge every new browser (Anubis-style)
+challenge_threshold = 30
+labyrinth_threshold = 90
+labyrinth_tarpit_delay_ms = 250
+labyrinth_max_concurrent = 256
+canary_enabled = true
+rate_limit_per_min = 120
+bypass_paths = ["/robots.txt", "/favicon.ico", "/healthz"]
+
+[ai_policy]
+search_engines = "allow"     # verified Googlebot, Bingbot, ... (reverse DNS)
+spoofed = "labyrinth"        # claims an identity it cannot prove
+
+[ai_policy.verified]         # Web Bot Auth signature verified
+search = "allow"
+ai_search = "allow"
+ai_assistant = "allow"
+ai_training = "deny"
+other = "allow"
+
+[ai_policy.unverified]       # announces itself in User-Agent, no signature
+ai_search = "deny"
+ai_assistant = "deny"
+ai_training = "deny"
+
+# Bots allowed to identify with Web Bot Auth (RFC 9421 signatures).
+# [[bots]]
+# name = "ExampleBot"
+# category = "ai_assistant"
+# directory = "https://bot.example.com/.well-known/http-message-signatures-directory"
